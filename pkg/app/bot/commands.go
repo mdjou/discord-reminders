@@ -128,6 +128,17 @@ func GetCommandSpecs() []*discordgo.ApplicationCommand {
 }
 
 func checkPermissions(s *discordgo.Session, i *discordgo.InteractionCreate, database *db.DB) bool {
+	if i.Member == nil {
+		// DM invocation: i.Member is nil, i.User is set
+		if i.User != nil {
+			log.Printf("User %s (%s) %s permission denied; DM", i.User.Username, i.User.ID, interactionLabel(i))
+		} else {
+			// paranoid handling of contract violation
+			log.Printf("Error: unknown user; %s permission denied", interactionLabel(i))
+		}
+		return false
+	}
+
 	// Admin permission
 	if i.Member.Permissions&discordgo.PermissionAdministrator != 0 {
 		return true
@@ -141,14 +152,35 @@ func checkPermissions(s *discordgo.Session, i *discordgo.InteractionCreate, data
 		return true
 	}
 
-	s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+	log.Printf("User %s (%s) %s permission denied; guild %s", i.Member.User.Username, i.Member.User.ID, interactionLabel(i), i.GuildID)
+	respondPermCheckEphemeral(s, i, "You don't have permission to use this command. Requires **Owner** or **Manage Server** permission.")
+	return false
+}
+
+func respondPermCheckEphemeral(s *discordgo.Session, i *discordgo.InteractionCreate, content string) {
+	err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseChannelMessageWithSource,
 		Data: &discordgo.InteractionResponseData{
-			Content: "You don't have permission to use this command.",
+			Content: content,
 			Flags:   discordgo.MessageFlagsEphemeral,
 		},
 	})
-	return false
+	if err != nil {
+		log.Printf("Error sending permission-denied ephemeral response (%s): %v", interactionLabel(i), err)
+	}
+}
+
+func interactionLabel(i *discordgo.InteractionCreate) string {
+	switch data := i.Data.(type) {
+	case discordgo.ApplicationCommandInteractionData:
+		return "/" + data.Name
+	case discordgo.MessageComponentInteractionData:
+		return data.CustomID
+	case discordgo.ModalSubmitInteractionData:
+		return data.CustomID
+	default:
+		return "unknown interaction"
+	}
 }
 
 func handleConfig(s *discordgo.Session, i *discordgo.InteractionCreate, database *db.DB, scheduler *Scheduler) {
